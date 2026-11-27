@@ -1,6 +1,12 @@
-// The holographic sphere: a dense shell of glowing fragments around the
-// AP3X mark in neon. Drawn once from a fixed seed, so it is the same every load,
-// and used by both the backdrop and the pane.
+// The holographic sphere: a see-through globe of glowing traces that turns in
+// three dimensions around the AP3X mark, with a ring around its equator. It is
+// drawn once from a fixed seed, so it is the same every load, and is used by
+// both the backdrop and the pane.
+//
+// How a flat drawing turns in depth: every trace lies on a circle of latitude,
+// which a tipped globe shows as an ellipse. Sliding the dashes around each
+// ellipse, all at one pace, is the globe turning on its axis. Each ellipse is
+// drawn twice, clipped to its near half (bright) and its far half (dim).
 
 const seeded = (seed: number): (() => number) => {
   let a = seed
@@ -21,79 +27,6 @@ const at = (r: number, degrees: number): string => {
   return `${n(100 + r * Math.cos(rad))} ${n(100 + r * Math.sin(rad))}`
 }
 
-const COLORS = ['#ff6a00', '#ff8a1f', '#ffb347', '#ffd27a', '#fff1d6']
-const WIDTHS = [0.4, 0.9, 1.7, 2.8]
-
-// Fragments fall into a few style buckets, each drawn as one path.
-const buckets = (): Map<string, string[]> => new Map<string, string[]>()
-const put = (into: Map<string, string[]>, color: number, width: number, d: string): void => {
-  const key = `${color}-${width}`
-  const list = into.get(key) ?? []
-  list.push(d)
-  into.set(key, list)
-}
-const draw = (from: Map<string, string[]>, opacity: number): string =>
-  [...from.entries()]
-    .map(([key, list]) => {
-      const [color, width] = key.split('-').map(Number)
-
-      return `<path d="${list.join('')}" stroke="${COLORS[color ?? 0]}" stroke-width="${WIDTHS[width ?? 0]}" stroke-opacity="${n(opacity * (width === 3 ? 0.55 : 1))}"/>`
-    })
-    .join('')
-
-// Broken arcs on a band of radii: the bulk of a shell.
-const arcs = (rand: () => number, count: number, inner: number, outer: number, longest: number): Map<string, string[]> => {
-  const out = buckets()
-
-  for (let i = 0; i < count; i++) {
-    const r = inner + (outer - inner) * Math.sqrt(rand())
-    const start = rand() * 360
-    const sweep = 2 + rand() * rand() * longest
-    const color = Math.floor(rand() * 4)
-    const width = rand() < 0.12 ? 3 : Math.floor(rand() * 3)
-    put(out, color, width, `M${at(r, start)}A${n(r)} ${n(r)} 0 0 1 ${at(r, start + sweep)}`)
-  }
-
-  return out
-}
-
-// Short straight shards: some along the radius, some across it, some boxes.
-const shards = (rand: () => number, count: number, inner: number, outer: number): Map<string, string[]> => {
-  const out = buckets()
-
-  for (let i = 0; i < count; i++) {
-    const r = inner + (outer - inner) * Math.sqrt(rand())
-    const angle = rand() * 360
-    const length = 1.5 + rand() * 7
-    const color = Math.floor(rand() * 5)
-    const kind = rand()
-
-    if (kind < 0.45) {
-      put(out, color, Math.floor(rand() * 2), `M${at(r, angle)}L${at(r + length, angle)}`)
-    } else if (kind < 0.8) {
-      // Stepped: out, across, out again, like a circuit trace.
-      const turn = (rand() - 0.5) * 8
-      put(out, color, 0, `M${at(r, angle)}L${at(r + length / 2, angle)}L${at(r + length / 2, angle + turn)}L${at(r + length, angle + turn)}`)
-    } else {
-      const span = 1 + rand() * 4
-      put(out, color, 0, `M${at(r, angle)}L${at(r + length / 2, angle)}L${at(r + length / 2, angle + span)}L${at(r, angle + span)}Z`)
-    }
-  }
-
-  return out
-}
-
-const sparks = (rand: () => number, count: number): string => {
-  let out = ''
-
-  for (let i = 0; i < count; i++) {
-    const r = rand() < 0.7 ? 55 + rand() * 42 : 10 + rand() * 45
-    const size = 0.25 + rand() * 0.7
-    out += `<circle cx="${at(r, rand() * 360).replace(' ', '" cy="')}" r="${n(size)}" fill="${COLORS[2 + Math.floor(rand() * 3)]}" fill-opacity="${n(0.5 + rand() * 0.5)}"/>`
-  }
-
-  return out
-}
 
 // The AP3X mark, redrawn as one path in its own 1250-unit space: the slanted
 // frame with its three open stripes, then the A and V, with the stripes and
@@ -115,62 +48,115 @@ const LOGO = `<g transform="translate(100 100) scale(0.05) translate(-621 -650)"
 
 const rand = seeded(20081)
 
+// The globe's tip toward the viewer, and its roll, in degrees.
+const PITCH = 24
+const ROLL = -16
+const SQUASH = Math.sin((PITCH * Math.PI) / 180)
+const LIFT = Math.cos((PITCH * Math.PI) / 180)
+
+// A broken line of dashes and gaps that adds up to 1000, the length every
+// ellipse is measured as, so one slide of 1000 brings it round again.
+const dashes = (shortest: number, longest: number, gap: number): string => {
+  const out: number[] = []
+  let sum = 0
+
+  while (sum < 880) {
+    const on = shortest + rand() * rand() * (longest - shortest)
+    const off = 6 + rand() * gap
+    out.push(Math.round(on), Math.round(off))
+    sum += Math.round(on) + Math.round(off)
+  }
+
+  out[out.length - 1] = (out[out.length - 1] ?? 0) + (1000 - sum)
+
+  return out.join(' ')
+}
+
+let clips = 0
+
+// One circle of latitude on a globe of the given radius: its near half
+// bright with a few hot heads, its far half dim.
+const parallel = (radius: number, latitude: number, kind: string, width: number): string => {
+  const rad = (latitude * Math.PI) / 180
+  const rx = radius * Math.cos(rad)
+  const cy = 100 - radius * Math.sin(rad) * LIFT
+  const shape = `cx="100" cy="${n(cy)}" rx="${n(rx)}" ry="${n(rx * SQUASH)}" pathLength="1000"`
+  const pattern = dashes(4, 110, 42)
+  const color = ['#ff8a1f', '#ffa62e', '#ffb347', '#ffc266'][Math.floor(rand() * 4)]
+  const id = clips++
+
+  return (
+    `<clipPath id="n${id}"><rect x="0" y="${n(cy)}" width="200" height="200"/></clipPath>` +
+    `<clipPath id="f${id}"><rect x="0" y="${n(cy - 200)}" width="200" height="200"/></clipPath>` +
+    `<g clip-path="url(#f${id})"><ellipse class="turn ${kind}" ${shape} stroke="${color}" stroke-width="${n(width * 0.8)}" stroke-opacity="0.32" stroke-dasharray="${pattern}"/></g>` +
+    `<g clip-path="url(#n${id})">` +
+    `<ellipse class="turn ${kind}" ${shape} stroke="${color}" stroke-width="${n(width)}" stroke-opacity="0.95" stroke-dasharray="${pattern}"/>` +
+    `<ellipse class="turn ${kind}" ${shape} stroke="#fff1d6" stroke-width="${n(width * 1.6)}" stroke-dasharray="${dashes(2, 8, 200)}"/>` +
+    `</g>`
+  )
+}
+
+const globe = (radius: number, latitudes: number[], kind: string, width: number): string =>
+  latitudes.map(latitude => parallel(radius, latitude + (rand() - 0.5) * 3, kind, width)).join('')
+
+// Points of light scattered through the globe.
+const sparks = (count: number, radius: number): string => {
+  let out = ''
+
+  for (let i = 0; i < count; i++) {
+    out += `<circle cx="${at(radius * Math.cbrt(rand()), rand() * 360).replace(' ', '" cy="')}" r="${n(0.25 + rand() * 0.6)}" fill="${['#ffb347', '#ffd27a', '#fff1d6'][Math.floor(rand() * 3)]}" fill-opacity="${n(0.5 + rand() * 0.5)}"/>`
+  }
+
+  return out
+}
+
 // Every moving part rests where the plain markup draws it, so the sphere
 // looks finished with motion off. `pace` under 1 quickens it all.
 const orbStyle = (pace: number): string => `
-  .spin { transform-origin: 100px 100px; animation: spin ${n(60 * pace)}s linear infinite; }
-  .spin.back { animation-duration: ${n(95 * pace)}s; animation-direction: reverse; }
-  .spin.inner { animation-duration: ${n(32 * pace)}s; }
-  .spin.tilt { animation-duration: ${n(80 * pace)}s; }
-  .flow { animation: flow ${n(26 * pace)}s linear infinite; }
+  .turn { animation: turn ${n(38 * pace)}s linear infinite; }
+  .turn.inner { animation-duration: ${n(24 * pace)}s; animation-direction: reverse; }
+  .turn.ring { animation-duration: ${n(60 * pace)}s; }
+  .spin { transform-origin: 100px 100px; animation: spin ${n(120 * pace)}s linear infinite; }
   .breathe { animation: breathe ${n(6 * pace + 1)}s ease-in-out infinite; }
   .twinkle { animation: twinkle 4.6s ease-in-out infinite; }
   .twinkle.t2 { animation-duration: 6.2s; animation-delay: -2s; }
-  .twinkle.t3 { animation-duration: 7.4s; animation-delay: -4s; }
-  .pulse { transform-origin: 100px 100px; animation: pulse ${n(7 * pace + 1)}s ease-out infinite; }
-  .pulse.p2 { animation-delay: -${n((7 * pace + 1) / 2)}s; }
+  @keyframes turn { to { stroke-dashoffset: -1000; } }
   @keyframes spin { to { transform: rotate(360deg); } }
-  @keyframes flow { to { stroke-dashoffset: -400; } }
   @keyframes breathe { 0%, 100% { opacity: 0.7; } 50% { opacity: 1; } }
   @keyframes twinkle { 0%, 100% { opacity: 1; } 50% { opacity: 0.3; } }
-  @keyframes pulse { 0% { transform: scale(0.35); opacity: 0.7; } 100% { transform: scale(1.6); opacity: 0; } }
 `
 
 const ORB_DEFS = `
   <radialGradient id="glow" cx="50%" cy="50%" r="50%">
-    <stop offset="0%" stop-color="#ffb347" stop-opacity="0.5"/>
-    <stop offset="30%" stop-color="#ff8a1f" stop-opacity="0.16"/>
-    <stop offset="62%" stop-color="#ff7a00" stop-opacity="0.05"/>
-    <stop offset="80%" stop-color="#ff8a1f" stop-opacity="0.12"/>
+    <stop offset="0%" stop-color="#ffb347" stop-opacity="0.42"/>
+    <stop offset="35%" stop-color="#ff8a1f" stop-opacity="0.2"/>
+    <stop offset="64%" stop-color="#ff7a00" stop-opacity="0.1"/>
     <stop offset="100%" stop-color="#ff8a1f" stop-opacity="0"/>
   </radialGradient>
   <radialGradient id="core" cx="50%" cy="50%" r="50%">
-    <stop offset="0%" stop-color="#3a1500" stop-opacity="0.85"/>
-    <stop offset="55%" stop-color="#7a3200" stop-opacity="0.5"/>
+    <stop offset="0%" stop-color="#3a1500" stop-opacity="0.8"/>
+    <stop offset="55%" stop-color="#7a3200" stop-opacity="0.45"/>
     <stop offset="100%" stop-color="#ff7a00" stop-opacity="0"/>
   </radialGradient>
 `
 
+const SHELL = Array.from({ length: 28 }, (_, i) => -81 + i * 6)
+const INNER = [-62, -40, -20, 0, 20, 40, 62]
+
 // Drawn in a 200 by 200 box, centred on 100,100.
 const ORB_BODY = `
   <circle cx="100" cy="100" r="100" fill="url(#glow)"/>
-  <g fill="none" stroke-linecap="round">
-    <g class="spin back">${draw(shards(rand, 150, 58, 90), 0.75)}${draw(arcs(rand, 60, 84, 97, 14), 0.5)}</g>
-    <g class="spin">${draw(arcs(rand, 170, 60, 88, 40), 0.85)}</g>
-    <g class="spin tilt"><g class="flow" stroke="#ffb347" stroke-opacity="0.45" stroke-width="0.7">
-      <ellipse cx="100" cy="100" rx="74" ry="26" transform="rotate(-24 100 100)" stroke-dasharray="30 9 4 12 60 20"/>
-      <ellipse cx="100" cy="100" rx="74" ry="48" transform="rotate(58 100 100)" stroke-dasharray="12 7 45 16 3 9"/>
-      <ellipse cx="100" cy="100" rx="24" ry="74" transform="rotate(14 100 100)" stroke-dasharray="50 14 6 10"/>
-    </g></g>
-    <g class="spin inner">${draw(arcs(rand, 55, 30, 46, 70), 0.9)}${draw(shards(rand, 40, 28, 50), 0.7)}
-      <path d="M${at(40, 150)}A40 40 0 0 1 ${at(40, 275)}" stroke="#ffb347" stroke-width="3.2" stroke-opacity="0.6"/>
-      <path d="M${at(36, 330)}A36 36 0 0 1 ${at(36, 60)}" stroke="#ffd27a" stroke-width="2.2" stroke-opacity="0.55"/>
-    </g>
+  <g class="spin" fill="none" stroke="#ffb347" stroke-linecap="round">
+    <circle cx="100" cy="100" r="96" stroke-width="0.6" stroke-opacity="0.5" stroke-dasharray="70 40 8 30 120 90 4 60"/>
+    <circle cx="100" cy="100" r="92" stroke-width="1.6" stroke-opacity="0.3" stroke-dasharray="46 300 20 240"/>
   </g>
-  <g class="twinkle">${sparks(rand, 40)}</g><g class="twinkle t2">${sparks(rand, 40)}</g><g class="twinkle t3">${sparks(rand, 40)}</g>
-  <circle class="pulse" cx="100" cy="100" r="60" fill="none" stroke="#ffb347" stroke-width="0.7" opacity="0.2"/>
-  <circle class="pulse p2" cx="100" cy="100" r="60" fill="none" stroke="#ffd27a" stroke-width="0.5" opacity="0.2"/>
-  <circle cx="100" cy="100" r="34" fill="url(#core)"/>
+  <g transform="rotate(${ROLL} 100 100)" fill="none" stroke-linecap="round">
+    ${globe(62, SHELL, 'shell', 0.75)}
+    ${parallel(82, 0, 'ring', 0.6)}${parallel(85, 0, 'ring', 0.9)}${parallel(88, 0, 'ring', 1.4)}${parallel(91, 0, 'ring', 0.7)}${parallel(94, 0, 'ring', 0.5)}
+    ${globe(31, INNER, 'inner', 0.7)}
+  </g>
+  <g class="twinkle">${sparks(45, 60)}</g><g class="twinkle t2">${sparks(45, 60)}</g>
+  <circle cx="100" cy="100" r="30" fill="url(#core)"/>
   ${LOGO}
 `
 
@@ -265,9 +251,6 @@ export const SCENE = `<svg xmlns="http://www.w3.org/2000/svg" class="scene" widt
 </svg>
 <rect width="100%" height="100%" fill="url(#rim)"/>
 <rect width="100%" height="100%" fill="url(#sides)"/>
-<svg width="100%" height="100%" viewBox="0 0 200 200" preserveAspectRatio="xMaxYMin meet">
-  <g transform="translate(76 -2) scale(0.62)" opacity="0.5">${ORB_BODY}</g>
-</svg>
 <g class="hum" stroke-linecap="round">
   <svg class="edge">
     ${neon(14, 14, '62%', 14, 1.5)}

@@ -99,9 +99,15 @@ export const register: Register = on => {
       return next(e)
     }
 
-    const { Svg } = $.ui.resolve(e)
+    const { Shader, Svg } = $.ui.resolve(e)
 
-    return <Svg source={SCENE} alt="A glowing orange holographic sphere over a dark grid" isInteractive />
+    // The globe plays on the GPU over the scene; where it cannot, the scene
+    // shows alone.
+    return (
+      <Shader module="./globe.ts">
+        <Svg source={SCENE} alt="A glowing orange 3D globe of traces over a neon grid" isInteractive />
+      </Shader>
+    )
   })
 
   on('turn.start', async ($, e, next) => {
