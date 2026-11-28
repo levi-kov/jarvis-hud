@@ -1,31 +1,12 @@
-// The holographic sphere: a see-through globe of glowing traces that turns in
-// three dimensions around the AP3X mark, with a ring around its equator. It is
-// drawn once from a fixed seed, so it is the same every load, and is used by
-// both the backdrop and the pane.
+// The pane's orb and the backdrop's scene, as vector art.
 //
-// How a flat drawing turns in depth: every trace lies on a circle of latitude,
-// which a tipped globe shows as an ellipse. Sliding the dashes around each
-// ellipse, all at one pace, is the globe turning on its axis. Each ellipse is
-// drawn twice, clipped to its near half (bright) and its far half (dim).
-
-const seeded = (seed: number): (() => number) => {
-  let a = seed
-
-  return () => {
-    a = (a + 0x6d2b79f5) | 0
-    let t = Math.imul(a ^ (a >>> 15), 1 | a)
-    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t
-
-    return ((t ^ (t >>> 14)) >>> 0) / 4294967296
-  }
-}
+// The real orb is the shader in globe.ts, which only a backdrop can play. The
+// pane shows the same orb frozen at one moment (orb-still.ts, made from the
+// shader's own placement code), with what life flat art allows: the outer arcs
+// turn, the motes twinkle and the mark breathes.
+import { STILL_ARCS, STILL_BODY, STILL_MOTES_A, STILL_MOTES_B } from './orb-still'
 
 const n = (value: number): string => String(Math.round(value * 10) / 10)
-const at = (r: number, degrees: number): string => {
-  const rad = (degrees * Math.PI) / 180
-
-  return `${n(100 + r * Math.cos(rad))} ${n(100 + r * Math.sin(rad))}`
-}
 
 
 // The AP3X mark, redrawn as one path in its own 1250-unit space: the slanted
@@ -40,87 +21,22 @@ const LOGO_PATH =
 
 // Neon: two soft halos under a bright fill with a hot edge. It sits upright
 // at the heart of the sphere, 50 units wide, and does not spin.
-const LOGO = `<g transform="translate(100 100) scale(0.05) translate(-621 -650)" fill-rule="evenodd" stroke-linejoin="round">
+
+// Neon: two soft halos under a bright fill with a hot edge, sized as the
+// shader draws it.
+const LOGO = `<g transform="translate(100 100) scale(0.0297) translate(-621 -650)" fill-rule="evenodd" stroke-linejoin="round">
     <path d="${LOGO_PATH}" fill="none" stroke="#ff7a00" stroke-width="90" stroke-opacity="0.14"/>
     <path d="${LOGO_PATH}" fill="none" stroke="#ff8a1f" stroke-width="40" stroke-opacity="0.3"/>
     <path class="breathe" d="${LOGO_PATH}" fill="#ffa62e" stroke="#ffe7c2" stroke-width="7"/>
   </g>`
 
-const rand = seeded(20081)
-
-// The globe's tip toward the viewer, and its roll, in degrees.
-const PITCH = 24
-const ROLL = -16
-const SQUASH = Math.sin((PITCH * Math.PI) / 180)
-const LIFT = Math.cos((PITCH * Math.PI) / 180)
-
-// A broken line of dashes and gaps that adds up to 1000, the length every
-// ellipse is measured as, so one slide of 1000 brings it round again.
-const dashes = (shortest: number, longest: number, gap: number): string => {
-  const out: number[] = []
-  let sum = 0
-
-  while (sum < 880) {
-    const on = shortest + rand() * rand() * (longest - shortest)
-    const off = 6 + rand() * gap
-    out.push(Math.round(on), Math.round(off))
-    sum += Math.round(on) + Math.round(off)
-  }
-
-  out[out.length - 1] = (out[out.length - 1] ?? 0) + (1000 - sum)
-
-  return out.join(' ')
-}
-
-let clips = 0
-
-// One circle of latitude on a globe of the given radius: its near half
-// bright with a few hot heads, its far half dim.
-const parallel = (radius: number, latitude: number, kind: string, width: number): string => {
-  const rad = (latitude * Math.PI) / 180
-  const rx = radius * Math.cos(rad)
-  const cy = 100 - radius * Math.sin(rad) * LIFT
-  const shape = `cx="100" cy="${n(cy)}" rx="${n(rx)}" ry="${n(rx * SQUASH)}" pathLength="1000"`
-  const pattern = dashes(4, 110, 42)
-  const color = ['#ff8a1f', '#ffa62e', '#ffb347', '#ffc266'][Math.floor(rand() * 4)]
-  const id = clips++
-
-  return (
-    `<clipPath id="n${id}"><rect x="0" y="${n(cy)}" width="200" height="200"/></clipPath>` +
-    `<clipPath id="f${id}"><rect x="0" y="${n(cy - 200)}" width="200" height="200"/></clipPath>` +
-    `<g clip-path="url(#f${id})"><ellipse class="turn ${kind}" ${shape} stroke="${color}" stroke-width="${n(width * 0.8)}" stroke-opacity="0.32" stroke-dasharray="${pattern}"/></g>` +
-    `<g clip-path="url(#n${id})">` +
-    `<ellipse class="turn ${kind}" ${shape} stroke="${color}" stroke-width="${n(width)}" stroke-opacity="0.95" stroke-dasharray="${pattern}"/>` +
-    `<ellipse class="turn ${kind}" ${shape} stroke="#fff1d6" stroke-width="${n(width * 1.6)}" stroke-dasharray="${dashes(2, 8, 200)}"/>` +
-    `</g>`
-  )
-}
-
-const globe = (radius: number, latitudes: number[], kind: string, width: number): string =>
-  latitudes.map(latitude => parallel(radius, latitude + (rand() - 0.5) * 3, kind, width)).join('')
-
-// Points of light scattered through the globe.
-const sparks = (count: number, radius: number): string => {
-  let out = ''
-
-  for (let i = 0; i < count; i++) {
-    out += `<circle cx="${at(radius * Math.cbrt(rand()), rand() * 360).replace(' ', '" cy="')}" r="${n(0.25 + rand() * 0.6)}" fill="${['#ffb347', '#ffd27a', '#fff1d6'][Math.floor(rand() * 3)]}" fill-opacity="${n(0.5 + rand() * 0.5)}"/>`
-  }
-
-  return out
-}
-
-// Every moving part rests where the plain markup draws it, so the sphere
-// looks finished with motion off. `pace` under 1 quickens it all.
+// Every moving part rests where the plain markup draws it, so the orb looks
+// finished with motion off. `pace` under 1 quickens it all.
 const orbStyle = (pace: number): string => `
-  .turn { animation: turn ${n(38 * pace)}s linear infinite; }
-  .turn.inner { animation-duration: ${n(24 * pace)}s; animation-direction: reverse; }
-  .turn.ring { animation-duration: ${n(60 * pace)}s; }
-  .spin { transform-origin: 100px 100px; animation: spin ${n(120 * pace)}s linear infinite; }
+  .spin { transform-origin: 100px 100px; animation: spin ${n(140 * pace)}s linear infinite; }
   .breathe { animation: breathe ${n(6 * pace + 1)}s ease-in-out infinite; }
   .twinkle { animation: twinkle 4.6s ease-in-out infinite; }
   .twinkle.t2 { animation-duration: 6.2s; animation-delay: -2s; }
-  @keyframes turn { to { stroke-dashoffset: -1000; } }
   @keyframes spin { to { transform: rotate(360deg); } }
   @keyframes breathe { 0%, 100% { opacity: 0.7; } 50% { opacity: 1; } }
   @keyframes twinkle { 0%, 100% { opacity: 1; } 50% { opacity: 0.3; } }
@@ -128,35 +44,19 @@ const orbStyle = (pace: number): string => `
 
 const ORB_DEFS = `
   <radialGradient id="glow" cx="50%" cy="50%" r="50%">
-    <stop offset="0%" stop-color="#ffb347" stop-opacity="0.42"/>
-    <stop offset="35%" stop-color="#ff8a1f" stop-opacity="0.2"/>
-    <stop offset="64%" stop-color="#ff7a00" stop-opacity="0.1"/>
+    <stop offset="0%" stop-color="#ffb347" stop-opacity="0.34"/>
+    <stop offset="30%" stop-color="#ff8a1f" stop-opacity="0.14"/>
+    <stop offset="60%" stop-color="#ff7a00" stop-opacity="0.04"/>
     <stop offset="100%" stop-color="#ff8a1f" stop-opacity="0"/>
   </radialGradient>
-  <radialGradient id="core" cx="50%" cy="50%" r="50%">
-    <stop offset="0%" stop-color="#3a1500" stop-opacity="0.8"/>
-    <stop offset="55%" stop-color="#7a3200" stop-opacity="0.45"/>
-    <stop offset="100%" stop-color="#ff7a00" stop-opacity="0"/>
-  </radialGradient>
 `
-
-const SHELL = Array.from({ length: 28 }, (_, i) => -81 + i * 6)
-const INNER = [-62, -40, -20, 0, 20, 40, 62]
 
 // Drawn in a 200 by 200 box, centred on 100,100.
 const ORB_BODY = `
   <circle cx="100" cy="100" r="100" fill="url(#glow)"/>
-  <g class="spin" fill="none" stroke="#ffb347" stroke-linecap="round">
-    <circle cx="100" cy="100" r="96" stroke-width="0.6" stroke-opacity="0.5" stroke-dasharray="70 40 8 30 120 90 4 60"/>
-    <circle cx="100" cy="100" r="92" stroke-width="1.6" stroke-opacity="0.3" stroke-dasharray="46 300 20 240"/>
-  </g>
-  <g transform="rotate(${ROLL} 100 100)" fill="none" stroke-linecap="round">
-    ${globe(62, SHELL, 'shell', 0.75)}
-    ${parallel(82, 0, 'ring', 0.6)}${parallel(85, 0, 'ring', 0.9)}${parallel(88, 0, 'ring', 1.4)}${parallel(91, 0, 'ring', 0.7)}${parallel(94, 0, 'ring', 0.5)}
-    ${globe(31, INNER, 'inner', 0.7)}
-  </g>
-  <g class="twinkle">${sparks(45, 60)}</g><g class="twinkle t2">${sparks(45, 60)}</g>
-  <circle cx="100" cy="100" r="30" fill="url(#core)"/>
+  <g class="spin" fill="none" stroke-linecap="round">${STILL_ARCS}</g>
+  <g fill="none" stroke-linecap="round" stroke-linejoin="round">${STILL_BODY}</g>
+  <g class="twinkle">${STILL_MOTES_A}</g><g class="twinkle t2">${STILL_MOTES_B}</g>
   ${LOGO}
 `
 
